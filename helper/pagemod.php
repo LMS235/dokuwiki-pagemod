@@ -1,14 +1,27 @@
 <?php
+
 /**
  * Simple page modifying action for the bureaucracy plugin
  *
- * @author Darren Hemphill <darren@baseline-remove-this-it.co.za>
+ * Form syntax: action pagemod <page> <section>
+ *
+ * Inserts the content of every <pagemod section>...</pagemod> block of the
+ * target page before (or with "output_after" after) the block, with the
+ * bureaucracy and @@meta.*@@ placeholders replaced.
+ *
+ * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
+ * @author  Darren Hemphill <darren@baseline-remove-this-it.co.za>
  */
-class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
 
-    var $patterns;
-    var $values;
-    protected $template_section_id;
+use dokuwiki\File\PageResolver;
+
+class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
+{
+    /** @var string section id of the form (lower case) */
+    protected $template_section_id = '';
+
+    /** @var int number of blocks of the section found in the page */
+    protected $sections_found = 0;
 
     /**
      * Handle the user input [required]
@@ -20,7 +33,8 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
      * @param array                             $argv   additional arguments passed to the action
      * @return bool|string false on error, $thanks on success
      */
-    public function run($fields, $thanks, $argv) {
+    public function run($fields, $thanks, $argv)
+    {
         global $ID;
 
         // prepare replacements
@@ -30,150 +44,183 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
         $this->prepareNoincludeReplacement();
         $this->prepareFieldReplacements($fields);
 
-        //handle arguments
-        $page_to_modify = array_shift($argv);
-        if($page_to_modify === '_self') {
-            # shortcut to modify the same page as the submitter
-            $page_to_modify = $ID;
-        } else {
-            //resolve against page which contains the form
-            resolve_pageid(getNS($ID), $page_to_modify, $ignored);
-        }
-
-        $template_section_id = cleanID(array_shift($argv));
-
-        if(!page_exists($page_to_modify)) {
-            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page_to_modify)), -1);
+        // handle arguments
+        $page = trim((string)array_shift($argv));
+        $section = strtolower(trim((string)array_shift($argv)));
+        if ($page === '' || !preg_match('/^\w+$/', $section)) {
+            msg($this->getLang('e_arguments'), -1);
             return false;
         }
+        $page = $this->resolvePage($page);
 
         // check auth
         //
-        // This is an important point.  In order to be able to modify a page via this method ALL you need is READ access to the page
-        // This is good for admins to be able to only allow people to modify a page via a certain method.  If you want to protect the page
-        // from people to WRITE via this method, deny access to the form page.
-        $auth = $this->aclcheck($page_to_modify); // runas
-        if($auth < AUTH_READ) {
+        // By default READ access to the page is enough to modify it via this method. This allows
+        // admins to let people modify a page only via a certain form. To protect a page from being
+        // modified via any form, deny access to the form pages or set "required_permission" to "edit".
+        if ($this->aclcheck($page) < $this->getRequiredPermission()) {
             msg($this->getLang('e_denied'), -1);
             return false;
         }
 
-        // fetch template
-        $template = rawWiki($page_to_modify);
-        if(empty($template)) {
-            msg(sprintf($this->getLang('e_template'), $page_to_modify), -1);
+        // checked after the ACL, so the existence of hidden pages is not revealed
+        if (!page_exists($page)) {
+            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page)), -1);
             return false;
         }
 
-        // do the replacements
-        $template = $this->updatePage($template, $template_section_id);
-        if(!$template) {
-            msg(sprintf($this->getLang('e_failedtoparse'), $page_to_modify), -1);
-            return false;
-        }
-        // save page
-        saveWikiText($page_to_modify, $template, sprintf($this->getLang('summary'), $ID));
+        // read, modify and save the page in one step, concurrent submissions must not get lost
+        // (io_saveFile() locks the page file itself, so a different lock name is needed)
+        $lock = wikiFN($page) . '.pagemod';
+        io_lock($lock);
+        try {
+            $template = rawWiki($page);
+            if ($template === '') {
+                msg(sprintf($this->getLang('e_template'), hsc($page)), -1);
+                return false;
+            }
 
-        //thanks message with redirect
-        $link = wl($page_to_modify);
+            // do the replacements
+            $modified = $this->updatePage($template, $section);
+            if ($modified === null) {
+                msg(sprintf($this->getLang('e_failedtoparse'), hsc($page)), -1);
+                return false;
+            }
+            if ($this->sections_found === 0) {
+                msg(sprintf($this->getLang('e_nosection'), hsc($section), hsc($page)), -1);
+                return false;
+            }
+
+            saveWikiText($page, $modified, sprintf($this->getLang('summary'), $ID));
+        } finally {
+            io_unlock($lock);
+        }
+
+        // thanks message with redirect
+        $url = json_encode(
+            wl($page, '', false, '&'),
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES
+        );
         return sprintf(
             $this->getLang('pleasewait'),
-            "<script type='text/javascript' charset='utf-8'>location.replace('$link')</script>", // javascript redirect
-            html_wikilink($page_to_modify) //fallback url
+            '<script>location.replace(' . $url . ');</script>', // javascript redirect
+            html_wikilink($page) // fallback link
         );
     }
 
     /**
-     * (callback) Returns replacement for meta variabels (value generated at execution time)
+     * (callback) Returns replacement for meta variables (value generated at execution time)
      *
-     * @param $arguments
-     * @return bool|string
+     * @param string[] $arguments regex match of @@meta.<label>@@
+     * @return string
      */
-    public function getMetaValue($arguments) {
+    public function getMetaValue($arguments)
+    {
         global $INFO;
-        # this function gets a meta value
 
         $label = $arguments[1];
-                              //print_r($INFO);
-        if($label == 'date') {
-            return date("d/m/Y");
-
-        } elseif($label == 'datetime') {
-            return date("c");
-
-        } elseif(preg_match('/^date\.format\.(.*)$/', $label, $matches)) {
+        if ($label === 'date') {
+            return date('d/m/Y');
+        }
+        if ($label === 'datetime') {
+            return date('c');
+        }
+        if (preg_match('/^date\.format\.(.*)$/', $label, $matches)) {
             return date($matches[1]);
-
-        } elseif($label == 'user' || $label == 'user.id') {
-            return $INFO['client'];
-
-        } elseif(preg_match('/^user\.(mail|name)$/', $label, $matches)) {
-            return $INFO['userinfo'][$matches[1]];
-
-        } elseif($label == 'page' || $label == 'page.id') {
-            return $INFO['id'];
-
-        } elseif($label == 'page.namespace') {
-            return $INFO['namespace'];
-
-        } elseif($label == 'page.name') {
-            return noNs($INFO['id']);
+        }
+        if ($label === 'user' || $label === 'user.id') {
+            return (string)($INFO['client'] ?? '');
+        }
+        if (preg_match('/^user\.(mail|name)$/', $label, $matches)) {
+            return (string)($INFO['userinfo'][$matches[1]] ?? '');
+        }
+        if ($label === 'page' || $label === 'page.id') {
+            return (string)($INFO['id'] ?? '');
+        }
+        if ($label === 'page.namespace') {
+            return (string)($INFO['namespace'] ?? '');
+        }
+        if ($label === 'page.name') {
+            return noNS((string)($INFO['id'] ?? ''));
         }
         return '';
     }
 
     /**
-     * Update the page with new content
+     * (callback) Build replacement that is inserted before or after a <pagemod> block
      *
-     * @param string $template
-     * @param string $template_section_id
+     * @param string[] $matches full block, section id, parameters, content
      * @return string
      */
-    protected function updatePage($template, $template_section_id) {
-        $this->template_section_id = $template_section_id;
-        return preg_replace_callback('/<pagemod (\w+)(?: (.+?))?>(.*?)<\/pagemod>/s', array($this, 'parsePagemod'), $template);
+    public function parsePagemod($matches)
+    {
+        [$fullText, $id, $params, $contents] = $matches + ['', '', '', ''];
+
+        // only blocks of the submitted form are changed (allows several forms to update a page)
+        if (strtolower($id) !== $this->template_section_id) {
+            return $fullText;
+        }
+        $this->sections_found++;
+
+        $params = array_map('trim', explode(',', $params));
+        $outputBefore = !in_array('output_after', $params, true);
+
+        // replace meta variables, then bureaucracy variables
+        $output = preg_replace_callback('/@@meta\.(.*?)@@/', [$this, 'getMetaValue'], $contents);
+        $output = $this->replace($output);
+
+        // user input must not create, open or close <pagemod> blocks
+        $output = preg_replace('/<(\/?pagemod)/i', '%%<%%$1', $output);
+
+        return $outputBefore ? $output . $fullText : $fullText . $output;
     }
 
     /**
-     * (callback) Build replacement that is inserted before of after <pagemod> section
+     * Update the page with new content
      *
-     * @param $matches
-     * @return string
+     * @param string $template page content
+     * @param string $section  section id of the form
+     * @return string|null modified content, null on error
      */
-    public function parsePagemod($matches) {
-        // Get all the parameters
-        $full_text     = $matches[0];
-        $id            = $matches[1];
-        $params_string = $matches[2];
-        $contents      = $matches[3];
-
-        // First parse the parameters
-        $output_before = true;
-        if($params_string) {
-            $params = array_map('trim', explode(",", $params_string));
-            foreach($params as $param) {
-                if($param === 'output_after') {
-                    $output_before = false;
-                }
-            }
-        }
-
-        // We only parse if this template is being matched (Allow multiple forms to update multiple sections of a page)
-        if($id === $this->template_section_id) {
-            //replace meta variables
-            $output = preg_replace_callback('/@@meta\.(.*?)@@/', array($this, 'getMetaValue'), $contents);
-            //replace bureacracy variables
-            $output = $this->replace($output);
-
-            if($output_before) {
-                return $output . $full_text;
-            } else {
-                return $full_text . $output;
-            }
-        } else {
-            return $full_text;
-        }
+    protected function updatePage($template, $section)
+    {
+        $this->template_section_id = strtolower($section);
+        $this->sections_found = 0;
+        return preg_replace_callback(
+            '/<pagemod (\w+)(?: (.+?))?>(.*?)<\/pagemod>/s',
+            [$this, 'parsePagemod'],
+            $template
+        );
     }
 
+    /**
+     * Resolve the page to modify against the page which contains the form
+     *
+     * @param string $page page id as given in the form, "_self" for the form page
+     * @return string absolute page id
+     */
+    protected function resolvePage($page)
+    {
+        global $ID;
+
+        if ($page === '_self') return $ID;
+
+        if (class_exists(PageResolver::class)) {
+            return (new PageResolver($ID))->resolveId($page);
+        }
+
+        // DokuWiki before 2022-07-31 "Igor"
+        resolve_pageid(getNS($ID), $page, $exists);
+        return $page;
+    }
+
+    /**
+     * ACL level a user needs on the page to modify it via a form
+     *
+     * @return int AUTH_READ or AUTH_EDIT
+     */
+    protected function getRequiredPermission()
+    {
+        return $this->getConf('required_permission') === 'edit' ? AUTH_EDIT : AUTH_READ;
+    }
 }
-// vim:ts=4:sw=4:et:enc=utf-8:
