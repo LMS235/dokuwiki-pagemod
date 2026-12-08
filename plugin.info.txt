@@ -1,7 +1,7 @@
 base    pagemod
-author  Baseline IT
-email   info@baseline-remove-this-it.co.za
-date    2014-11-10
+author  Florian Lamml (originally Baseline IT)
+email   info@florian-lamml.de
+date    2026-12-09
 name    Inline Page Modifier
-desc    Allows you create structured ways pages can be modified
+desc    Additional action for the bureaucracy plugin to add form input to existing pages
 url     https://www.dokuwiki.org/plugin:pagemod
