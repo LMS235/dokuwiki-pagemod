@@ -1,0 +1,35 @@
+# Tests and code style checks with the standard DokuWiki toolchain
+# https://github.com/dokuwiki/github-action
+#
+# Unlike the default all.yml this does not run the automatic code fixing
+# (rector/phpcbf pull requests), so the workflow only needs read access.
+name: DokuWiki Default Tasks
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '0 5 1 * *' # run on the first of every month at 5am UTC
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  create-matrix:
+    uses: dokuwiki/github-action/.github/workflows/matrix.yml@main
+
+  test-master:
+    needs: create-matrix
+    uses: dokuwiki/github-action/.github/workflows/test.yml@main
+    with:
+      matrix-json: ${{ needs.create-matrix.outputs.master_matrix }}
+
+  test-stable:
+    needs: create-matrix
+    uses: dokuwiki/github-action/.github/workflows/test.yml@main
+    with:
+      matrix-json: ${{ needs.create-matrix.outputs.stable_matrix }}
+
+  code-style:
+    uses: dokuwiki/github-action/.github/workflows/cs.yml@main

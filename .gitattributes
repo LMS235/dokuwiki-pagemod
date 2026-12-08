@@ -1,0 +1,12 @@
+# Enforce LF line endings for all text files (plugin runs on Linux)
+* text=auto eol=lf
+
+# Binary files: never convert
+*.gif binary
+*.png binary
+
+# Keep development files out of release archives
+/.gitattributes export-ignore
+/.github export-ignore
+/_test export-ignore
+/requirements.txt export-ignore
