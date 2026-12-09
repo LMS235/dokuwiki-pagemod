@@ -7,7 +7,7 @@
  *
  * Inserts the content of every <pagemod section>...</pagemod> block of the
  * target page before the block, after it ("output_after") or replaces the
- * previous output ("output_replace"), with the bureaucracy and @@meta.*@@
+ * previous output ("output_overwrite"), with the bureaucracy and @@meta.*@@
  * placeholders replaced.
  *
  * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
@@ -47,14 +47,25 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         $this->prepareFieldReplacements($fields);
 
         // handle arguments, both may contain placeholders like @@Label@@
-        $page = trim($this->replaceArgument((string)array_shift($argv)));
-        $section = strtolower(trim($this->replaceArgument((string)array_shift($argv))));
+        // (the section id is cleaned like in all former versions, e.g. "My Section" => "my_section")
+        $rawPage = trim((string)array_shift($argv));
+        $rawSection = (string)array_shift($argv);
+        $page = trim($this->replaceArgument($rawPage));
+        $section = strtolower(cleanID($this->replaceArgument($rawSection)));
+        $legacySection = strtolower(cleanID($rawSection));
         $options = $this->parseOptions($argv);
-        if ($page === '' || !preg_match('/^[' . self::SECTION_CHARS . ']+$/', $section) || $options === null) {
+        if ($page === '' || $options === null) {
             msg($this->getLang('e_arguments'), -1);
             return false;
         }
         $page = $this->resolvePage($page);
+
+        // former versions did not replace placeholders in the page argument but cleaned them
+        // ("cst_@@Customer@@" => "cst_customer"): forms relying on that keep working
+        if ($options['template'] === null && $rawPage !== '' && !page_exists($page)) {
+            $legacyPage = $this->resolvePage($rawPage);
+            if ($legacyPage !== $page && page_exists($legacyPage)) $page = $legacyPage;
+        }
 
         // check auth
         //
@@ -73,22 +84,27 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         try {
             $template = $this->loadPage($page, $options['template']);
             if ($template === null) return false;
-            if (!$this->hasSection($template, $section)) {
-                msg(sprintf($this->getLang('e_nosection'), hsc($section), hsc($page)), -1);
-                return false;
+            // same for the section argument ("sec_@@Label@@" => "sec_label")
+            if (!$this->hasSection($template, $section) && $this->hasSection($template, $legacySection)) {
+                $section = $legacySection;
             }
+            if ($this->hasSection($template, $section)) {
+                // uploaded files are stored only when the page will be modified
+                $this->processUploads($fields, $page);
 
-            // uploaded files are stored only when the page will be modified
-            if (!$this->processUploads($fields, $page)) return false;
+                // do the replacements
+                $modified = $this->updatePage($template, $section);
+                if ($modified === null) {
+                    msg(sprintf($this->getLang('e_failedtoparse'), hsc($page)), -1);
+                    return false;
+                }
 
-            // do the replacements
-            $modified = $this->updatePage($template, $section);
-            if ($modified === null) {
-                msg(sprintf($this->getLang('e_failedtoparse'), hsc($page)), -1);
-                return false;
+                saveWikiText($page, $modified, sprintf($this->getLang('summary'), $ID));
+            } else {
+                // former versions saved the page unchanged without a message and the form succeeded,
+                // so forms with further actions keep working - only a notice is added
+                msg(sprintf($this->getLang('e_nosection'), hsc($section), hsc($page)), 2);
             }
-
-            saveWikiText($page, $modified, sprintf($this->getLang('summary'), $ID));
         } finally {
             io_unlock($lock);
         }
@@ -213,7 +229,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     /**
      * (callback) Build the replacement of a <pagemod> block and its previous output
      *
-     * @param string[] $matches full match, section id, parameters, content, previous output_replace output
+     * @param string[] $matches full match, section id, parameters, content, previous output_overwrite output
      * @return string
      */
     public function parsePagemod($matches)
@@ -236,7 +252,9 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         // user input must not create, open or close <pagemod> blocks or output markers
         $output = preg_replace('/<(\/?pagemod)/i', '%%<%%$1', $output);
 
-        if (in_array('output_replace', $params, true)) {
+        // "output_overwrite" and not "output_replace": former versions treated unknown
+        // parameters like output_replace as default mode, such pages keep working unchanged
+        if (in_array('output_overwrite', $params, true)) {
             // the previous output is replaced, the hidden markers find it again next time
             return $block . '<pagemodout ' . $id . '>' . $output . '</pagemodout>';
         }
@@ -273,7 +291,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     }
 
     /**
-     * Regex of a <pagemod> block, optionally followed by the output of output_replace
+     * Regex of a <pagemod> block, optionally followed by the output of output_overwrite
      *
      * @return string
      */
@@ -291,9 +309,15 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
      * namespace of the modified page). An existing file is not overwritten,
      * the new file gets a timestamp in its name instead.
      *
+     * Former versions did not store uploads at all and used the file name as
+     * value. A file in the namespace of the page keeps this value (which now
+     * links to the stored file), other files get their absolute media id.
+     * If a file can not be stored (e.g. no upload permission), a notice is
+     * shown and the field keeps the file name, so existing forms keep working.
+     *
      * @param helper_plugin_bureaucracy_field[] $fields
      * @param string $page page to modify, relative namespaces are resolved against it
-     * @return bool false on error
+     * @return void
      */
     protected function processUploads($fields, $page)
     {
@@ -320,31 +344,33 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
                 defined('DOKU_UNITTEST') ? 'copy' : 'copy_uploaded_file' // no is_uploaded_file() check in tests
             );
             if (is_array($res)) {
-                msg(hsc($label) . ': ' . $res[0], -1);
-                return false;
+                msg(hsc($label) . ': ' . $res[0], 2);
+                continue;
             }
-            $this->values[$label] = $res;
+            $this->values[$label] = getNS($res) === getNS($page) ? noNS($res) : $res;
         }
-        return true;
     }
 
     /**
-     * Returns ACL access level of the user or the (virtual) 'runas' user of the bureaucracy plugin
+     * Returns the ACL access level of the user, or of the (virtual) 'runas' user of the bureaucracy plugin
      *
      * The inherited method reads "runas" from the configuration of this plugin,
-     * but it is an option of the bureaucracy plugin.
+     * but it is an option of the bureaucracy plugin, so former versions always
+     * checked the user. To keep existing forms working, the higher level of
+     * the user and the runas user counts.
      *
      * @param string $id page or media id
      * @return int
      */
     protected function aclcheck($id)
     {
+        $auth = auth_quickaclcheck($id);
         $bureaucracy = plugin_load('syntax', 'bureaucracy');
         $runas = $bureaucracy ? trim((string)$bureaucracy->getConf('runas')) : '';
         if ($runas !== '') {
-            return auth_aclcheck($id, $runas, []);
+            $auth = max($auth, auth_aclcheck($id, $runas, []));
         }
-        return auth_quickaclcheck($id);
+        return $auth;
     }
 
     /**
@@ -355,7 +381,8 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
      */
     protected function replaceArgument($argument)
     {
-        if (strpos($argument, '@') === false && strpos($argument, '%') === false) return $argument;
+        // only arguments with placeholders, so "%" in existing arguments is not taken as date format
+        if (strpos($argument, '@') === false) return $argument;
 
         $this->resetNoreplace();
         $argument = $this->replace($argument);

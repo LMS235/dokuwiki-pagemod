@@ -115,12 +115,28 @@ class ActionTest extends DokuWikiTest
         $this->assertSame(1, preg_match_all('/<pagemod /', $text));
     }
 
+    /**
+     * Compatibility: like in former versions the form succeeds and the page is unchanged
+     */
     public function testMissingSection(): void
     {
         saveWikiText('target', "<pagemod s>@@Name@@</pagemod>", 'test');
 
-        $this->assertFalse($this->runAction('x', ['target', 'other']));
+        $this->assertIsString($this->runAction('x', ['target', 'other']));
+        $this->assertIsString($this->runAction('x', ['target']));
+        $this->assertIsString($this->runAction('x', ['target', 'not:a:word']));
         $this->assertSame("<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
+    }
+
+    /**
+     * Compatibility: the section argument is cleaned like in former versions
+     */
+    public function testSectionArgumentIsCleaned(): void
+    {
+        saveWikiText('target', "<pagemod my_section>@@Name@@</pagemod>", 'test');
+
+        $this->assertIsString($this->runAction('x', ['target', 'My Section']));
+        $this->assertSame("x<pagemod my_section>@@Name@@</pagemod>", rawWiki('target'));
     }
 
     public function testEmptySectionIsNoError(): void
@@ -132,8 +148,7 @@ class ActionTest extends DokuWikiTest
     public function testInvalidArguments(): void
     {
         $this->assertFalse($this->runAction('x', []));
-        $this->assertFalse($this->runAction('x', ['target']));
-        $this->assertFalse($this->runAction('x', ['target', 'not-a-word']));
+        $this->assertFalse($this->runAction('x', ['', 's']));
     }
 
     public function testMissingPage(): void
@@ -188,6 +203,23 @@ class ActionTest extends DokuWikiTest
     }
 
     /**
+     * Compatibility: former versions cleaned placeholders in the arguments instead of replacing them
+     */
+    public function testLegacyArgumentsWithPlaceholders(): void
+    {
+        saveWikiText('cst_customer', "<pagemod billable_customer>@@Name@@</pagemod>", 'test');
+
+        $this->assertIsString($this->runAction('walmart', ['cst_@@Customer@@', 'billable_@@Customer@@']));
+        $this->assertSame("walmart<pagemod billable_customer>@@Name@@</pagemod>", rawWiki('cst_customer'));
+
+        // pages and sections of the replaced arguments are preferred
+        saveWikiText('cst_walmart', "<pagemod billable_walmart>@@Name@@</pagemod>", 'test');
+        $this->runAction('walmart', ['cst_@@Name@@', 'billable_@@Name@@']);
+        $this->assertSame("walmart<pagemod billable_walmart>@@Name@@</pagemod>", rawWiki('cst_walmart'));
+        $this->assertSame("walmart<pagemod billable_customer>@@Name@@</pagemod>", rawWiki('cst_customer'));
+    }
+
+    /**
      * Upstream issue #44: section ids with a dash
      */
     public function testDashInSectionId(): void
@@ -212,19 +244,19 @@ class ActionTest extends DokuWikiTest
     /**
      * Upstream issues #6, #14 (pull request #11): replace the previous output
      */
-    public function testOutputReplace(): void
+    public function testOutputOverwrite(): void
     {
-        saveWikiText('target', "News:\n<pagemod news output_replace>**@@Name@@**</pagemod>\nEnd", 'test');
+        saveWikiText('target', "News:\n<pagemod news output_overwrite>**@@Name@@**</pagemod>\nEnd", 'test');
 
         $this->runAction('first', ['target', 'news']);
         $this->assertSame(
-            "News:\n<pagemod news output_replace>**@@Name@@**</pagemod><pagemodout news>**first**</pagemodout>\nEnd",
+            "News:\n<pagemod news output_overwrite>**@@Name@@**</pagemod><pagemodout news>**first**</pagemodout>\nEnd",
             rawWiki('target')
         );
 
         $this->runAction('second', ['target', 'news']);
         $this->assertSame(
-            "News:\n<pagemod news output_replace>**@@Name@@**</pagemod><pagemodout news>**second**</pagemodout>\nEnd",
+            "News:\n<pagemod news output_overwrite>**@@Name@@**</pagemod><pagemodout news>**second**</pagemodout>\nEnd",
             rawWiki('target')
         );
 
@@ -236,30 +268,30 @@ class ActionTest extends DokuWikiTest
         $this->assertStringNotContainsString('pagemod', $html);
     }
 
-    public function testOutputReplaceKeepsOtherSections(): void
+    public function testOutputOverwriteKeepsOtherSections(): void
     {
         saveWikiText(
             'target',
-            "<pagemod a output_replace>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
-            . "<pagemod b output_replace>B@@Name@@</pagemod><pagemodout b>Bold</pagemodout>",
+            "<pagemod a output_overwrite>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
+            . "<pagemod b output_overwrite>B@@Name@@</pagemod><pagemodout b>Bold</pagemodout>",
             'test'
         );
 
         $this->runAction('new', ['target', 'b']);
         $this->assertSame(
-            "<pagemod a output_replace>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
-            . "<pagemod b output_replace>B@@Name@@</pagemod><pagemodout b>Bnew</pagemodout>",
+            "<pagemod a output_overwrite>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
+            . "<pagemod b output_overwrite>B@@Name@@</pagemod><pagemodout b>Bnew</pagemodout>",
             rawWiki('target')
         );
     }
 
     public function testUserInputCannotFakeOutputMarkers(): void
     {
-        saveWikiText('target', "<pagemod s output_replace>@@Name@@</pagemod>", 'test');
+        saveWikiText('target', "<pagemod s output_overwrite>@@Name@@</pagemod>", 'test');
 
         $this->runAction('</pagemodout>evil', ['target', 's']);
         $this->runAction('ok', ['target', 's']);
-        $this->assertSame("<pagemod s output_replace>@@Name@@</pagemod><pagemodout s>ok</pagemodout>", rawWiki('target'));
+        $this->assertSame("<pagemod s output_overwrite>@@Name@@</pagemod><pagemodout s>ok</pagemodout>", rawWiki('target'));
     }
 
     /**
@@ -278,6 +310,12 @@ class ActionTest extends DokuWikiTest
         $conf['plugin']['bureaucracy']['runas'] = 'robot';
         $this->assertIsString($this->runAction('robot', ['target', 's']));
         $this->assertSame("robot<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
+
+        // compatibility: the user keeps the own permissions when the runas user has less
+        saveWikiText('other', "<pagemod s>@@Name@@</pagemod>", 'test');
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_READ, "other\trobot\t" . AUTH_NONE];
+        $this->assertIsString($this->runAction('user', ['other', 's']));
+        $this->assertSame("user<pagemod s>@@Name@@</pagemod>", rawWiki('other'));
     }
 
     /**
@@ -293,14 +331,45 @@ class ActionTest extends DokuWikiTest
 
         $this->assertIsString($this->runWithFields([$this->createFileField()], ['ns:target', 's']));
         $this->assertTrue(media_exists('ns:img.png'));
-        $this->assertSame("{{ns:img.png}}<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('ns:target'));
+        // compatibility: the value is the file name like before, it links to the stored file now
+        $this->assertSame("{{img.png}}<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('ns:target'));
 
         // an existing file is not overwritten
         $this->assertIsString($this->runWithFields([$this->createFileField()], ['ns:target', 's']));
-        $this->assertMatchesRegularExpression('/^\{\{ns:img\.png\}\}\{\{ns:img_\d{14}\.png\}\}<pagemod /', rawWiki('ns:target'));
+        $this->assertMatchesRegularExpression('/^\{\{img\.png\}\}\{\{img_\d{14}\.png\}\}<pagemod /', rawWiki('ns:target'));
     }
 
-    public function testFileUploadNeedsPermission(): void
+    public function testFileUploadToOtherNamespace(): void
+    {
+        global $conf, $AUTH_ACL;
+        $conf['useacl'] = 1;
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_UPLOAD];
+
+        saveWikiText('ns:target', "<pagemod o>{{@@Attachment@@}}</pagemod>", 'test');
+        $field = $this->createFileField();
+        $field->opt['namespace'] = ':uploads';
+
+        $this->assertIsString($this->runWithFields([$field], ['ns:target', 'o']));
+        $this->assertTrue(media_exists('uploads:img.png'));
+        $this->assertSame("{{uploads:img.png}}<pagemod o>{{@@Attachment@@}}</pagemod>", rawWiki('ns:target'));
+    }
+
+    /**
+     * Compatibility: output_replace was no mode before and works like the default mode
+     */
+    public function testOutputReplaceIsDefaultMode(): void
+    {
+        saveWikiText('target', "<pagemod s output_replace>@@Name@@</pagemod>", 'test');
+
+        $this->runAction('a', ['target', 's']);
+        $this->runAction('b', ['target', 's']);
+        $this->assertSame("ab<pagemod s output_replace>@@Name@@</pagemod>", rawWiki('target'));
+    }
+
+    /**
+     * Compatibility: without upload permission the form works like in former versions (file name, not stored)
+     */
+    public function testFileUploadWithoutPermission(): void
     {
         global $conf, $AUTH_ACL;
         $conf['useacl'] = 1;
@@ -308,9 +377,9 @@ class ActionTest extends DokuWikiTest
 
         saveWikiText('denied:target', "<pagemod s>{{@@Attachment@@}}</pagemod>", 'test');
 
-        $this->assertFalse($this->runWithFields([$this->createFileField()], ['denied:target', 's']));
+        $this->assertIsString($this->runWithFields([$this->createFileField()], ['denied:target', 's']));
         $this->assertFalse(media_exists('denied:img.png'));
-        $this->assertSame("<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('denied:target'));
+        $this->assertSame("{{img.png}}<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('denied:target'));
     }
 
     /**
@@ -402,7 +471,7 @@ class ActionTest extends DokuWikiTest
 
         // template has no block of the section: nothing is created
         saveWikiText('tpl', "<pagemod other>@@Name@@</pagemod>", 'test');
-        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage', 'tpl']));
+        $this->runAction('x', ['new1', 's', 'createPage', 'tpl']);
         $this->assertFalse(page_exists('new1'));
 
         // creating needs create permission, reading the template read permission

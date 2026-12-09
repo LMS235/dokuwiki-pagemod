@@ -4,7 +4,7 @@
  * DokuWiki Plugin pagemod (Syntax Component)
  *
  * Hides the <pagemod section>...</pagemod> templates and the markers of
- * output_replace (<pagemodout section>, </pagemodout>) from the page view.
+ * output_overwrite (<pagemodout section>, </pagemodout>) from the page view.
  *
  * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
  * @author  Darren Hemphill <darren@baseline-remove-this-it.co.za>
@@ -27,7 +27,7 @@ class syntax_plugin_pagemod extends SyntaxPlugin
     }
 
     /**
-     * Matches the templates and the hidden markers around the output of output_replace
+     * Matches the templates and the hidden markers around the output of output_overwrite
      *
      * @inheritdoc
      */

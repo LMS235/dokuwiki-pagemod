@@ -30,7 +30,7 @@ class SyntaxTest extends DokuWikiTest
         $info = [];
         $html = p_render(
             'xhtml',
-            p_get_instructions("a <pagemod my-list output_replace>@@x@@</pagemod><pagemodout my-list>**shown**</pagemodout> b"),
+            p_get_instructions("a <pagemod my-list output_overwrite>@@x@@</pagemod><pagemodout my-list>**shown**</pagemodout> b"),
             $info
         );
 
