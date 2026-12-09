@@ -245,10 +245,10 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
             return $fullText;
         }
 
-        $params = array_map('trim', explode(',', $params));
+        $params = array_map(trim(...), explode(',', $params));
 
         // replace meta variables, then bureaucracy variables (each block keeps its own <noreplace> parts)
-        $output = preg_replace_callback('/@@meta\.(.*?)@@/', [$this, 'getMetaValue'], $contents);
+        $output = preg_replace_callback('/@@meta\.(.*?)@@/', $this->getMetaValue(...), $contents);
         $this->resetNoreplace();
         $output = $this->replace($output);
 
@@ -277,7 +277,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     protected function updatePage($template, $section)
     {
         $this->template_section_id = strtolower($section);
-        return preg_replace_callback($this->getBlockPattern(), [$this, 'parsePagemod'], $template);
+        return preg_replace_callback($this->getBlockPattern(), $this->parsePagemod(...), $template);
     }
 
     /**
@@ -290,7 +290,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     protected function hasSection($template, $section)
     {
         if (!preg_match_all($this->getBlockPattern(), $template, $matches)) return false;
-        return in_array(strtolower($section), array_map('strtolower', $matches[1]), true);
+        return in_array(strtolower($section), array_map(strtolower(...), $matches[1]), true);
     }
 
     /**
@@ -334,7 +334,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
                 continue;
             }
 
-            $id = $this->resolveMedia((string)$field->getParam('namespace') . ':' . $file['name'], $page);
+            $id = $this->resolveMedia($field->getParam('namespace') . ':' . $file['name'], $page);
             if (media_exists($id)) {
                 $id = preg_replace('/(\.[^.:]+)?$/', '_' . date('YmdHis') . '$1', $id, 1);
             }
@@ -371,7 +371,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         $bureaucracy = plugin_load('syntax', 'bureaucracy');
         $runas = $bureaucracy ? trim((string)$bureaucracy->getConf('runas')) : '';
         if ($runas !== '') {
-            $auth = max($auth, auth_aclcheck($id, $runas, []));
+            return max($auth, auth_aclcheck($id, $runas, []));
         }
         return $auth;
     }
@@ -385,7 +385,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     protected function replaceArgument($argument)
     {
         // only arguments with placeholders, so "%" in existing arguments is not taken as date format
-        if (strpos($argument, '@') === false) return $argument;
+        if (!str_contains($argument, '@')) return $argument;
 
         $this->resetNoreplace();
         $argument = $this->replace($argument);

@@ -11,6 +11,7 @@
  */
 
 use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
 
 class syntax_plugin_pagemod extends SyntaxPlugin
 {
@@ -43,7 +44,7 @@ class syntax_plugin_pagemod extends SyntaxPlugin
      *
      * @inheritdoc
      */
-    public function handle($match, $state, $pos, Doku_Handler $handler)
+    public function handle($match, $state, $pos, Handler $handler)
     {
         return [];
     }

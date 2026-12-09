@@ -33,10 +33,7 @@ class GeneralTest extends DokuWikiTest
 
         $this->assertEquals('pagemod', $info['base']);
         $this->assertMatchesRegularExpression('/^https?:\/\//', $info['url']);
-        // MailUtils exists since DokuWiki 2026-07-14 "Mort"
-        $this->assertTrue(
-            class_exists(MailUtils::class) ? MailUtils::isValid($info['email']) : mail_isvalid($info['email'])
-        );
+        $this->assertTrue(MailUtils::isValid($info['email']));
         $this->assertMatchesRegularExpression('/^\d\d\d\d-\d\d-\d\d$/', $info['date']);
         $this->assertTrue(false !== strtotime($info['date']));
     }
