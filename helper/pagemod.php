@@ -16,6 +16,7 @@
 
 use dokuwiki\File\MediaResolver;
 use dokuwiki\File\PageResolver;
+use dokuwiki\Logger;
 
 class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
 {
@@ -69,13 +70,15 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
 
         // check auth
         //
-        // By default READ access to the page is enough to modify it via this method. This allows
-        // admins to let people modify a page only via a certain form. To protect a page from being
-        // modified via any form, deny access to the form pages or set "required_permission" to "edit".
-        if ($this->aclcheck($page) < $this->getRequiredPermission()) {
+        // Up to now READ access to the page is enough to modify it via this method (setting
+        // "required_permission" = auto or read). This allows admins to let people modify a page only
+        // via a certain form. With "auto" this changes to EDIT access in a future release (announced).
+        $auth = $this->aclcheck($page);
+        if ($auth < $this->getRequiredPermission()) {
             msg($this->getLang('e_denied'), -1);
             return false;
         }
+        $this->announceEditPermission($auth, $page);
 
         // read (or create), modify and save the page in one step, concurrent submissions must not get lost
         // (io_saveFile() locks the page file itself, so a different lock name is needed)
@@ -442,10 +445,42 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
     /**
      * ACL level a user needs on the page to modify it via a form
      *
+     * "auto" (default) is AUTH_READ for now and becomes AUTH_EDIT in a future release.
+     *
      * @return int AUTH_READ or AUTH_EDIT
      */
     protected function getRequiredPermission()
     {
         return $this->getConf('required_permission') === 'edit' ? AUTH_EDIT : AUTH_READ;
+    }
+
+    /**
+     * Log a deprecation notice when a page is modified with read permission only in mode "auto"
+     *
+     * Such a modification will be denied once "auto" requires edit permission. The
+     * notice lets admins find the affected forms before (admin page "Logs", "deprecated").
+     *
+     * @param int    $auth ACL level of the user on the page
+     * @param string $page modified page
+     * @return void
+     */
+    protected function announceEditPermission($auth, $page)
+    {
+        global $ID;
+
+        if ($auth >= AUTH_EDIT || !in_array($this->getConf('required_permission'), ['auto', ''], true)) return;
+
+        $message = sprintf(
+            'pagemod: page "%s" was modified with read permission only via the form on page "%s". '
+            . 'A future release will require edit permission (setting required_permission = auto). '
+            . 'Grant edit permission, or set required_permission = read to keep the current behaviour.',
+            $page,
+            $ID
+        );
+        if (class_exists(Logger::class)) {
+            Logger::getInstance(Logger::LOG_DEPRECATED)->log($message);
+        } else {
+            dbglog($message); // DokuWiki before 2022-07-31 "Igor"
+        }
     }
 }

@@ -165,18 +165,58 @@ class ActionTest extends DokuWikiTest
         $conf['useacl'] = 1;
         $AUTH_ACL = ["*\t@ALL\t" . AUTH_READ];
 
-        // default: read access is enough
+        // default "auto": read access is enough (for now)
+        $this->assertIsString($this->runAction('auto', ['target', 's']));
+
+        // explicitly read
+        $conf['plugin']['pagemod']['required_permission'] = 'read';
         $this->assertIsString($this->runAction('read', ['target', 's']));
 
         // edit access required
         $conf['plugin']['pagemod']['required_permission'] = 'edit';
         $this->assertFalse($this->runAction('edit', ['target', 's']));
-        $this->assertSame("read<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
+        $this->assertSame("autoread<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
 
         // no access at all
         $conf['plugin']['pagemod']['required_permission'] = 'read';
         $AUTH_ACL = ["*\t@ALL\t" . AUTH_NONE];
         $this->assertFalse($this->runAction('none', ['target', 's']));
+    }
+
+    /**
+     * Announcement: "auto" logs modifications with read permission only as deprecated
+     */
+    public function testAutoPermissionIsAnnounced(): void
+    {
+        global $conf, $AUTH_ACL;
+
+        if (!class_exists(\dokuwiki\Logger::class)) {
+            $this->markTestSkipped('Logger exists since DokuWiki 2022-07-31');
+        }
+        $logfile = \dokuwiki\Logger::getInstance(\dokuwiki\Logger::LOG_DEPRECATED)->getLogfile();
+        $logged = function () use ($logfile) {
+            return is_file($logfile) ? substr_count(file_get_contents($logfile), 'pagemod: page "target"') : 0;
+        };
+
+        saveWikiText('target', "<pagemod s>@@Name@@</pagemod>", 'test');
+        $conf['useacl'] = 1;
+        $before = $logged();
+
+        // read only, mode auto: logged
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_READ];
+        $this->runAction('a', ['target', 's']);
+        $this->assertSame($before + 1, $logged());
+
+        // explicitly read: not logged
+        $conf['plugin']['pagemod']['required_permission'] = 'read';
+        $this->runAction('b', ['target', 's']);
+        $this->assertSame($before + 1, $logged());
+
+        // edit permission: not logged
+        $conf['plugin']['pagemod']['required_permission'] = 'auto';
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_EDIT];
+        $this->runAction('c', ['target', 's']);
+        $this->assertSame($before + 1, $logged());
     }
 
     public function testMetaValues(): void
