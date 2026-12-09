@@ -24,4 +24,18 @@ class SyntaxTest extends DokuWikiTest
         $this->assertStringNotContainsString('pagemod', $html);
         $this->assertStringNotContainsString('@@Name@@', $html);
     }
+
+    public function testDashInIdAndOutputMarkersAreHidden(): void
+    {
+        $info = [];
+        $html = p_render(
+            'xhtml',
+            p_get_instructions("a <pagemod my-list output_replace>@@x@@</pagemod><pagemodout my-list>**shown**</pagemodout> b"),
+            $info
+        );
+
+        $this->assertStringContainsString('<strong>shown</strong>', $html);
+        $this->assertStringNotContainsString('pagemod', $html);
+        $this->assertStringNotContainsString('@@x@@', $html);
+    }
 }

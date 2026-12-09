@@ -44,6 +44,20 @@ class ActionTest extends DokuWikiTest
         return $action->run($fields, 'thanks', $argv);
     }
 
+    /**
+     * Run the pagemod action with the given fields
+     *
+     * @param \helper_plugin_bureaucracy_field[] $fields
+     * @param array $argv action arguments
+     * @return bool|string result of the action
+     */
+    protected function runWithFields($fields, $argv)
+    {
+        /** @var \helper_plugin_pagemod_pagemod $action */
+        $action = plugin_load('helper', 'pagemod_pagemod');
+        return $action->run($fields, 'thanks', $argv);
+    }
+
     public function testInsertBefore(): void
     {
         saveWikiText('target', "List:\n<pagemod entries>\n  * @@Name@@ by @@meta.user@@\n</pagemod>\nEnd", 'test');
@@ -160,5 +174,197 @@ class ActionTest extends DokuWikiTest
         $this->assertSame('form', $action->getMetaValue(['', 'page.name']));
         $this->assertSame(date('Y'), $action->getMetaValue(['', 'date.format.Y']));
         $this->assertSame('', $action->getMetaValue(['', 'unknown']));
+    }
+
+    /**
+     * Upstream issues #12, #20 (pull requests #28, #39): placeholders in the page and section argument
+     */
+    public function testPlaceholdersInArguments(): void
+    {
+        saveWikiText('cst_walmart', "<pagemod billable_walmart>@@Name@@</pagemod>", 'test');
+
+        $this->assertIsString($this->runAction('walmart', ['cst_@@Name@@', 'billable_@@Name@@']));
+        $this->assertSame("walmart<pagemod billable_walmart>@@Name@@</pagemod>", rawWiki('cst_walmart'));
+    }
+
+    /**
+     * Upstream issue #44: section ids with a dash
+     */
+    public function testDashInSectionId(): void
+    {
+        saveWikiText('target', "<pagemod table-record output_after>|@@Name@@|</pagemod>", 'test');
+
+        $this->assertIsString($this->runAction('x', ['target', 'table-record']));
+        $this->assertSame("<pagemod table-record output_after>|@@Name@@|</pagemod>|x|", rawWiki('target'));
+    }
+
+    /**
+     * Upstream issue #52 (pull request #7): stay on the form page
+     */
+    public function testNoRedirect(): void
+    {
+        saveWikiText('target', "<pagemod s>@@Name@@</pagemod>", 'test');
+
+        $this->assertSame('thanks', $this->runAction('x', ['target', 's', 'noredirect']));
+        $this->assertSame("x<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
+    }
+
+    /**
+     * Upstream issues #6, #14 (pull request #11): replace the previous output
+     */
+    public function testOutputReplace(): void
+    {
+        saveWikiText('target', "News:\n<pagemod news output_replace>**@@Name@@**</pagemod>\nEnd", 'test');
+
+        $this->runAction('first', ['target', 'news']);
+        $this->assertSame(
+            "News:\n<pagemod news output_replace>**@@Name@@**</pagemod><pagemodout news>**first**</pagemodout>\nEnd",
+            rawWiki('target')
+        );
+
+        $this->runAction('second', ['target', 'news']);
+        $this->assertSame(
+            "News:\n<pagemod news output_replace>**@@Name@@**</pagemod><pagemodout news>**second**</pagemodout>\nEnd",
+            rawWiki('target')
+        );
+
+        // the markers are hidden, the output is shown
+        $info = [];
+        $html = p_render('xhtml', p_get_instructions(rawWiki('target')), $info);
+        $this->assertStringContainsString('<strong>second</strong>', $html);
+        $this->assertStringNotContainsString('first', $html);
+        $this->assertStringNotContainsString('pagemod', $html);
+    }
+
+    public function testOutputReplaceKeepsOtherSections(): void
+    {
+        saveWikiText(
+            'target',
+            "<pagemod a output_replace>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
+            . "<pagemod b output_replace>B@@Name@@</pagemod><pagemodout b>Bold</pagemodout>",
+            'test'
+        );
+
+        $this->runAction('new', ['target', 'b']);
+        $this->assertSame(
+            "<pagemod a output_replace>A@@Name@@</pagemod><pagemodout a>Aold</pagemodout>"
+            . "<pagemod b output_replace>B@@Name@@</pagemod><pagemodout b>Bnew</pagemodout>",
+            rawWiki('target')
+        );
+    }
+
+    public function testUserInputCannotFakeOutputMarkers(): void
+    {
+        saveWikiText('target', "<pagemod s output_replace>@@Name@@</pagemod>", 'test');
+
+        $this->runAction('</pagemodout>evil', ['target', 's']);
+        $this->runAction('ok', ['target', 's']);
+        $this->assertSame("<pagemod s output_replace>@@Name@@</pagemod><pagemodout s>ok</pagemodout>", rawWiki('target'));
+    }
+
+    /**
+     * Upstream issue #30: the runas option of the bureaucracy plugin
+     */
+    public function testRunas(): void
+    {
+        global $conf, $AUTH_ACL;
+
+        saveWikiText('target', "<pagemod s>@@Name@@</pagemod>", 'test');
+        $conf['useacl'] = 1;
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_NONE, "target\trobot\t" . AUTH_READ];
+
+        $this->assertFalse($this->runAction('denied', ['target', 's']));
+
+        $conf['plugin']['bureaucracy']['runas'] = 'robot';
+        $this->assertIsString($this->runAction('robot', ['target', 's']));
+        $this->assertSame("robot<pagemod s>@@Name@@</pagemod>", rawWiki('target'));
+    }
+
+    /**
+     * Upstream issue #31 (pull request #36): file uploads
+     */
+    public function testFileUpload(): void
+    {
+        global $conf, $AUTH_ACL;
+        $conf['useacl'] = 1;
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_UPLOAD];
+
+        saveWikiText('ns:target', "<pagemod s>{{@@Attachment@@}}</pagemod>", 'test');
+
+        $this->assertIsString($this->runWithFields([$this->createFileField()], ['ns:target', 's']));
+        $this->assertTrue(media_exists('ns:img.png'));
+        $this->assertSame("{{ns:img.png}}<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('ns:target'));
+
+        // an existing file is not overwritten
+        $this->assertIsString($this->runWithFields([$this->createFileField()], ['ns:target', 's']));
+        $this->assertMatchesRegularExpression('/^\{\{ns:img\.png\}\}\{\{ns:img_\d{14}\.png\}\}<pagemod /', rawWiki('ns:target'));
+    }
+
+    public function testFileUploadNeedsPermission(): void
+    {
+        global $conf, $AUTH_ACL;
+        $conf['useacl'] = 1;
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_READ];
+
+        saveWikiText('denied:target', "<pagemod s>{{@@Attachment@@}}</pagemod>", 'test');
+
+        $this->assertFalse($this->runWithFields([$this->createFileField()], ['denied:target', 's']));
+        $this->assertFalse(media_exists('denied:img.png'));
+        $this->assertSame("<pagemod s>{{@@Attachment@@}}</pagemod>", rawWiki('denied:target'));
+    }
+
+    /**
+     * @return \helper_plugin_bureaucracy_fieldfile file field "Attachment" with an uploaded image
+     */
+    protected function createFileField()
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'pagemod');
+        copy(mediaFN('wiki:dokuwiki-128.png'), $tmp);
+
+        /** @var \helper_plugin_bureaucracy_fieldfile $field */
+        $field = plugin_load('helper', 'bureaucracy_fieldfile');
+        $field->initialize(['file', 'Attachment']);
+        $field->opt['value'] = 'img.png'; // set by handle_post() from the upload
+        $field->opt['file'] = [
+            'name' => 'img.png',
+            'type' => 'image/png',
+            'tmp_name' => $tmp,
+            'error' => 0,
+            'size' => filesize($tmp),
+        ];
+        return $field;
+    }
+
+    /**
+     * Upstream issue #38: yesno fields give their texts, not 1 or 0
+     */
+    public function testYesNoField(): void
+    {
+        saveWikiText('target', "<pagemod s>@@I AGREE@@</pagemod>", 'test');
+
+        /** @var \helper_plugin_bureaucracy_fieldyesno $field */
+        $field = plugin_load('helper', 'bureaucracy_fieldyesno');
+        $field->initialize(['yesno', 'I AGREE', '=Agree', '!Disagree']);
+        $fields = [$field];
+        $field->handle_post('1', $fields, 0, 'test');
+
+        $this->assertIsString($this->runWithFields($fields, ['target', 's']));
+        $this->assertSame("Agree<pagemod s>@@I AGREE@@</pagemod>", rawWiki('target'));
+    }
+
+    /**
+     * Each block keeps its own <noreplace> parts
+     */
+    public function testNoreplacePerBlock(): void
+    {
+        saveWikiText(
+            'target',
+            "<pagemod s>1 <noreplace>@@Name@@</noreplace></pagemod><pagemod s>2 <noreplace>keep</noreplace> @@Name@@</pagemod>",
+            'test'
+        );
+
+        $this->runAction('x', ['target', 's']);
+        $this->assertStringStartsWith('1 @@Name@@<pagemod s>', rawWiki('target'));
+        $this->assertStringContainsString('2 keep x<pagemod s>2', rawWiki('target'));
     }
 }
