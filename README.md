@@ -11,8 +11,13 @@ https://www.dokuwiki.org/plugin:pagemod
 
 ## Requirements
 
-- DokuWiki 2020-07-29 "Hogfather" or newer
-- Bureaucracy plugin
+- DokuWiki 2022-07-31 "Igor" or newer
+- Bureaucracy plugin (its current version requires DokuWiki 2026-07-14 "Mort" and PHP 8.1)
+
+> **Announcements:**
+> - Releases from 2027 on will require DokuWiki 2026-07-14 "Mort" or newer.
+> - A future release will require **edit** permission on the target page by default; read
+>   permission will no longer be enough (see [Permissions](#permissions)).
 
 ## Usage
 
@@ -89,12 +94,21 @@ Target page:
 
 ## Permissions
 
-| Setting               | Value            | Meaning                                                   |
-|-----------------------|------------------|-----------------------------------------------------------|
-| `required_permission` | `read` (default) | reading the target page is enough to modify it via a form |
-|                       | `edit`           | the user needs edit permission on the target page         |
+| Setting               | Value            | Meaning                                                                 |
+|-----------------------|------------------|-------------------------------------------------------------------------|
+| `required_permission` | `auto` (default) | for now like `read`; **a future release requires edit permission**      |
+|                       | `read`           | reading the target page is enough to modify it via a form (kept)        |
+|                       | `edit`           | the user needs edit permission on the target page                       |
 
-With `read` anyone who can read a page that contains a `<pagemod>` block and can use a form
+**Announcement:** with `auto`, a future release will require edit permission on the target page:
+only users who may edit a page can modify it via a form, read permission is no longer enough.
+Until then, every modification with read permission only is logged as deprecated (admin page
+*Logs*, log *deprecated*), so the affected forms and pages can be found. To prepare:
+
+- grant edit permission on the target pages to the users of the forms, or
+- set `required_permission` to `read` to keep the current behaviour after the change.
+
+With `auto` and `read` anyone who can read a page that contains a `<pagemod>` block and can use a form
 targeting it can add content to that page. This includes forms created by users on pages
 they can edit. If the page argument contains placeholders, the user chooses the target page with
 the form input. Protect such pages by restricting access to the form pages, or set
@@ -156,7 +170,9 @@ Fixes and features from the issues and pull requests of the original repository:
 
 Further changes:
 
-- Option `required_permission`: require edit permission on the target page
+- Option `required_permission` (`auto`, `read`, `edit`); announcement: `auto` (default) will require
+  edit permission in a future release, modifications with read permission only are logged as deprecated
+- Minimum DokuWiki version 2022-07-31 "Igor"; announcement: "Mort" from 2027 on
 - Form input can no longer create or break `<pagemod>` blocks
 - Concurrent submissions no longer overwrite each other
 - Section ids are compared case-insensitively (blocks with upper case ids never matched before)
