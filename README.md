@@ -11,13 +11,11 @@ https://www.dokuwiki.org/plugin:pagemod
 
 ## Requirements
 
-- DokuWiki 2022-07-31 "Igor" or newer
-- Bureaucracy plugin (its current version requires DokuWiki 2026-07-14 "Mort" and PHP 8.1)
+- DokuWiki 2026-07-14 "Mort" or newer (PHP 8.2 or newer), like the current bureaucracy plugin
+- Bureaucracy plugin
 
-> **Announcements:**
-> - Releases from 2027 on will require DokuWiki 2026-07-14 "Mort" or newer.
-> - A future release will require **edit** permission on the target page by default; read
->   permission will no longer be enough (see [Permissions](#permissions)).
+> **Announcement:** a future release will require **edit** permission on the target page by
+> default; read permission will no longer be enough (see [Permissions](#permissions)).
 
 ## Usage
 
@@ -172,7 +170,8 @@ Further changes:
 
 - Option `required_permission` (`auto`, `read`, `edit`); announcement: `auto` (default) will require
   edit permission in a future release, modifications with read permission only are logged as deprecated
-- Minimum DokuWiki version 2022-07-31 "Igor"; announcement: "Mort" from 2027 on
+- Requires DokuWiki 2026-07-14 "Mort" or newer, like the current bureaucracy plugin; installations
+  on older DokuWiki versions keep the former pagemod release
 - Form input can no longer create or break `<pagemod>` blocks
 - Concurrent submissions no longer overwrite each other
 - Section ids are compared case-insensitively (blocks with upper case ids never matched before)
