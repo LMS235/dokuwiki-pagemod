@@ -59,9 +59,9 @@ Target page:
 |---------------------------------------|-------------------------------------------------------------|
 | `<pagemod section>`                   | before the block (newest entry last)                        |
 | `<pagemod section output_after>`      | after the block (newest entry first)                        |
-| `<pagemod section output_replace>`    | after the block, replaces the output of the previous submission |
+| `<pagemod section output_overwrite>`    | after the block, replaces the output of the previous submission |
 
-- `output_replace` keeps its output between the hidden markers `<pagemodout section>` and
+- `output_overwrite` keeps its output between the hidden markers `<pagemodout section>` and
   `</pagemodout>` directly after the block. Content edited by hand between the markers is replaced
   on the next submission.
 - All bureaucracy placeholders can be used (`@@Label@@`, `@USER@`, `@DATE(...)@`, ...).
@@ -103,8 +103,34 @@ the form input. Protect such pages by restricting access to the form pages, or s
 Creating a page with `createPage` needs create permission on the page and read permission on
 the template, independent of `required_permission`.
 
-If the `runas` option of the bureaucracy plugin is set, the permissions of that (virtual) user are
-checked instead of the permissions of the user, for the page and for uploaded files.
+If the `runas` option of the bureaucracy plugin is set, the higher permission of the user and of
+that (virtual) user counts, for the page and for uploaded files.
+
+## Compatibility
+
+An update must not change forms and pages that work. Everything that worked with former versions
+works the same way:
+
+- Section arguments are cleaned like before (`"My Section"` matches `<pagemod my_section>`).
+- A missing section or section argument does not stop the form: the page stays unchanged and the
+  form succeeds like before, only a notice is shown.
+- Former versions cleaned placeholders in the arguments (`cst_@@Customer@@` became `cst_customer`).
+  If the page or section of the replaced argument does not exist but the cleaned one does, the
+  cleaned one is used like before.
+- `output_replace` was never a mode and works like the default mode, as before. The new mode is
+  called `output_overwrite`.
+- The value of a `file` field is the file name like before, as long as the file is stored in the
+  namespace of the page (default). If a file can not be stored (no upload permission), a notice
+  is shown and the form works like before.
+- The `runas` option never gives less permission than the user had before.
+- Other unknown arguments of the action are ignored like before.
+
+Changed on purpose, because it was broken before:
+
+- Form input containing `<pagemod` or `</pagemod` is saved as `%%<%%pagemod`, it can no longer
+  create or break blocks.
+- Blocks with upper case ids or `-` in their id are found and hidden (before they never matched,
+  ids with `-` were shown as text).
 
 ## Installation
 
@@ -121,11 +147,11 @@ Fixes and features from the issues and pull requests of the original repository:
 - Section ids may contain `-` ([#44](https://github.com/BaselineIT/dokuwiki-pagemod/issues/44))
 - Option `noredirect` ([#52](https://github.com/BaselineIT/dokuwiki-pagemod/issues/52), [#7](https://github.com/BaselineIT/dokuwiki-pagemod/pull/7))
 - Option `createPage <template>` creates a missing page from a template ([#47](https://github.com/BaselineIT/dokuwiki-pagemod/pull/47))
-- Mode `output_replace` ([#6](https://github.com/BaselineIT/dokuwiki-pagemod/issues/6), [#14](https://github.com/BaselineIT/dokuwiki-pagemod/issues/14), [#11](https://github.com/BaselineIT/dokuwiki-pagemod/pull/11))
+- Mode `output_overwrite` ([#6](https://github.com/BaselineIT/dokuwiki-pagemod/issues/6), [#14](https://github.com/BaselineIT/dokuwiki-pagemod/issues/14), [#11](https://github.com/BaselineIT/dokuwiki-pagemod/pull/11))
 - Uploads of `file` fields are stored ([#31](https://github.com/BaselineIT/dokuwiki-pagemod/issues/31), [#36](https://github.com/BaselineIT/dokuwiki-pagemod/pull/36))
-- The `runas` option of the bureaucracy plugin is used ([#30](https://github.com/BaselineIT/dokuwiki-pagemod/issues/30)); it was read from the
+- The `runas` option of the bureaucracy plugin is used, never with less permission than before ([#30](https://github.com/BaselineIT/dokuwiki-pagemod/issues/30)); it was read from the
   configuration of this plugin before
-- Missing arguments give an error instead of silently doing nothing ([#37](https://github.com/BaselineIT/dokuwiki-pagemod/issues/37))
+- A notice is shown when the section is missing ([#37](https://github.com/BaselineIT/dokuwiki-pagemod/issues/37)), the form still succeeds as before
 - Translation updates from translate.dokuwiki.org (de, de-informal, ja, ko, ru, sk, sv)
 
 Further changes:
@@ -133,7 +159,6 @@ Further changes:
 - Option `required_permission`: require edit permission on the target page
 - Form input can no longer create or break `<pagemod>` blocks
 - Concurrent submissions no longer overwrite each other
-- Error messages for a missing section or missing arguments; nothing is saved then
 - Section ids are compared case-insensitively (blocks with upper case ids never matched before)
 - The existence of pages without read permission is no longer revealed
 - No PHP warnings for anonymous users (`@@meta.user.mail@@`, `@@meta.user.name@@`)
