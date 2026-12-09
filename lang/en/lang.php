@@ -12,4 +12,4 @@ $lang['e_failedtoparse']       = 'Failed to modify the page';
 $lang['summary']               = 'Modified from the form at %s';
 $lang['pleasewait']            = 'Please wait while the page processes your results.... %s or click %s to see them';
 $lang['e_nosection']           = 'The page "%2$s" has no pagemod section "%1$s".';
-$lang['e_arguments']           = 'The pagemod action needs two arguments: action pagemod &lt;page&gt; &lt;section&gt;';
+$lang['e_arguments']           = 'The pagemod action needs at least two arguments: action pagemod &lt;page&gt; &lt;section&gt; [noredirect]';
