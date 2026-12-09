@@ -20,7 +20,7 @@ Form (bureaucracy syntax):
 
 ```
 <form>
-action pagemod <page> <section> [noredirect]
+action pagemod <page> <section> [noredirect] [createPage <template>]
 textbox "Name"
 submit
 </form>
@@ -31,8 +31,18 @@ submit
 | `<page>`     | page to modify, resolved relative to the form page; `_self` = form page          |
 | `<section>`  | id of the `<pagemod>` block(s) to fill: letters, digits, `_` and `-` (case is ignored) |
 | `noredirect` | optional: stay on the form page and show the thanks message of the form          |
+| `createPage <template>` | optional: create a missing page from the template page, then add the output |
 
-Page and section may contain placeholders, e.g. `action pagemod customers:@@Customer@@ billable`.
+Page, section and template may contain placeholders, e.g. `action pagemod customers:@@Customer@@ billable`.
+
+Example: one page per case, created on the first report and extended on every further report:
+
+```
+action pagemod cases:@@Case@@ add_report createPage templates:report
+```
+
+- The template is copied unchanged and must contain a `<pagemod>` block of the section,
+  otherwise nothing is created. The template is not used when the page exists.
 
 Target page:
 
@@ -90,6 +100,9 @@ they can edit. If the page argument contains placeholders, the user chooses the 
 the form input. Protect such pages by restricting access to the form pages, or set
 `required_permission` to `edit`.
 
+Creating a page with `createPage` needs create permission on the page and read permission on
+the template, independent of `required_permission`.
+
 If the `runas` option of the bureaucracy plugin is set, the permissions of that (virtual) user are
 checked instead of the permissions of the user, for the page and for uploaded files.
 
@@ -107,6 +120,7 @@ Fixes and features from the issues and pull requests of the original repository:
 - Placeholders in the page and section argument ([#12](https://github.com/BaselineIT/dokuwiki-pagemod/issues/12), [#20](https://github.com/BaselineIT/dokuwiki-pagemod/issues/20), [#28](https://github.com/BaselineIT/dokuwiki-pagemod/pull/28), [#39](https://github.com/BaselineIT/dokuwiki-pagemod/pull/39))
 - Section ids may contain `-` ([#44](https://github.com/BaselineIT/dokuwiki-pagemod/issues/44))
 - Option `noredirect` ([#52](https://github.com/BaselineIT/dokuwiki-pagemod/issues/52), [#7](https://github.com/BaselineIT/dokuwiki-pagemod/pull/7))
+- Option `createPage <template>` creates a missing page from a template ([#47](https://github.com/BaselineIT/dokuwiki-pagemod/pull/47))
 - Mode `output_replace` ([#6](https://github.com/BaselineIT/dokuwiki-pagemod/issues/6), [#14](https://github.com/BaselineIT/dokuwiki-pagemod/issues/14), [#11](https://github.com/BaselineIT/dokuwiki-pagemod/pull/11))
 - Uploads of `file` fields are stored ([#31](https://github.com/BaselineIT/dokuwiki-pagemod/issues/31), [#36](https://github.com/BaselineIT/dokuwiki-pagemod/pull/36))
 - The `runas` option of the bureaucracy plugin is used ([#30](https://github.com/BaselineIT/dokuwiki-pagemod/issues/30)); it was read from the

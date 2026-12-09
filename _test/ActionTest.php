@@ -367,4 +367,63 @@ class ActionTest extends DokuWikiTest
         $this->assertStringStartsWith('1 @@Name@@<pagemod s>', rawWiki('target'));
         $this->assertStringContainsString('2 keep x<pagemod s>2', rawWiki('target'));
     }
+
+    /**
+     * Upstream pull request #47: create a missing page from a template
+     */
+    public function testCreatePageFromTemplate(): void
+    {
+        saveWikiText('tpl:report', "Reports:\n<pagemod add_report output_after>\n  * @@Name@@</pagemod>", 'test');
+
+        $result = $this->runAction('first', ['cases:@@Name@@', 'add_report', 'createPage', ':tpl:report']);
+        $this->assertIsString($result);
+        $this->assertSame(
+            "Reports:\n<pagemod add_report output_after>\n  * @@Name@@</pagemod>\n  * first",
+            rawWiki('cases:first')
+        );
+        $this->assertSame('Reports:', substr(rawWiki('tpl:report'), 0, 8)); // template unchanged
+
+        // the page exists now, the template is not used again
+        saveWikiText('tpl:report', "<pagemod add_report>changed</pagemod>", 'test');
+        $this->runAction('first', ['cases:first', 'add_report', 'createPage', ':tpl:report']);
+        $this->assertStringEndsWith("  * first\n  * first", rawWiki('cases:first'));
+    }
+
+    public function testCreatePageErrors(): void
+    {
+        global $conf, $AUTH_ACL;
+
+        // template argument missing
+        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage']));
+
+        // template does not exist
+        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage', 'missing']));
+        $this->assertFalse(page_exists('new1'));
+
+        // template has no block of the section: nothing is created
+        saveWikiText('tpl', "<pagemod other>@@Name@@</pagemod>", 'test');
+        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage', 'tpl']));
+        $this->assertFalse(page_exists('new1'));
+
+        // creating needs create permission, reading the template read permission
+        saveWikiText('tpl', "<pagemod s>@@Name@@</pagemod>", 'test');
+        saveWikiText('hidden:tpl', "<pagemod s>@@Name@@</pagemod>", 'test');
+        $conf['useacl'] = 1;
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_EDIT, "hidden:*\t@ALL\t" . AUTH_NONE];
+        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage', 'tpl']));
+        $this->assertFalse(page_exists('new1'));
+
+        $AUTH_ACL = ["*\t@ALL\t" . AUTH_CREATE, "hidden:*\t@ALL\t" . AUTH_NONE];
+        $this->assertFalse($this->runAction('x', ['new1', 's', 'createPage', 'hidden:tpl']));
+        $this->assertFalse(page_exists('new1'));
+
+        $this->assertIsString($this->runAction('x', ['new1', 's', 'createPage', 'tpl']));
+        $this->assertSame("x<pagemod s>@@Name@@</pagemod>", rawWiki('new1'));
+    }
+
+    public function testUnknownOptionsAreIgnored(): void
+    {
+        saveWikiText('target', "<pagemod s>@@Name@@</pagemod>", 'test');
+        $this->assertIsString($this->runAction('x', ['target', 's', 'whatever']));
+    }
 }

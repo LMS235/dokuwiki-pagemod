@@ -3,7 +3,7 @@
 /**
  * Simple page modifying action for the bureaucracy plugin
  *
- * Form syntax: action pagemod <page> <section> [noredirect]
+ * Form syntax: action pagemod <page> <section> [noredirect] [createPage <template>]
  *
  * Inserts the content of every <pagemod section>...</pagemod> block of the
  * target page before the block, after it ("output_after") or replaces the
@@ -49,8 +49,8 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         // handle arguments, both may contain placeholders like @@Label@@
         $page = trim($this->replaceArgument((string)array_shift($argv)));
         $section = strtolower(trim($this->replaceArgument((string)array_shift($argv))));
-        $options = array_map('strtolower', array_map('trim', array_map('strval', $argv)));
-        if ($page === '' || !preg_match('/^[' . self::SECTION_CHARS . ']+$/', $section)) {
+        $options = $this->parseOptions($argv);
+        if ($page === '' || !preg_match('/^[' . self::SECTION_CHARS . ']+$/', $section) || $options === null) {
             msg($this->getLang('e_arguments'), -1);
             return false;
         }
@@ -66,22 +66,13 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
             return false;
         }
 
-        // checked after the ACL, so the existence of hidden pages is not revealed
-        if (!page_exists($page)) {
-            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page)), -1);
-            return false;
-        }
-
-        // read, modify and save the page in one step, concurrent submissions must not get lost
+        // read (or create), modify and save the page in one step, concurrent submissions must not get lost
         // (io_saveFile() locks the page file itself, so a different lock name is needed)
         $lock = wikiFN($page) . '.pagemod';
         io_lock($lock);
         try {
-            $template = rawWiki($page);
-            if ($template === '') {
-                msg(sprintf($this->getLang('e_template'), hsc($page)), -1);
-                return false;
-            }
+            $template = $this->loadPage($page, $options['template']);
+            if ($template === null) return false;
             if (!$this->hasSection($template, $section)) {
                 msg(sprintf($this->getLang('e_nosection'), hsc($section), hsc($page)), -1);
                 return false;
@@ -103,7 +94,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         }
 
         // stay on the form page and show the thanks message of the form
-        if (in_array('noredirect', $options, true)) return $thanks;
+        if ($options['noredirect']) return $thanks;
 
         // thanks message with redirect
         $url = json_encode(
@@ -115,6 +106,70 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
             '<script>location.replace(' . $url . ');</script>', // javascript redirect
             html_wikilink($page) // fallback link
         );
+    }
+
+    /**
+     * Parse the optional arguments after page and section
+     *
+     * @param array $argv remaining action arguments
+     * @return array|null ['noredirect' => bool, 'template' => string|null], null on invalid arguments
+     */
+    protected function parseOptions($argv)
+    {
+        $options = ['noredirect' => false, 'template' => null];
+        while ($argv) {
+            $option = strtolower(trim((string)array_shift($argv)));
+            if ($option === 'noredirect') {
+                $options['noredirect'] = true;
+            } elseif ($option === 'createpage') {
+                // the template page may contain placeholders as well
+                $template = trim($this->replaceArgument((string)array_shift($argv)));
+                if ($template === '') return null;
+                $options['template'] = $this->resolvePage($template);
+            }
+            // other arguments were always ignored, existing forms keep working
+        }
+        return $options;
+    }
+
+    /**
+     * Get the content of the page to modify, or of the template if the page has to be created
+     *
+     * Must be called while holding the lock of the page.
+     *
+     * @param string      $page     page to modify
+     * @param string|null $template template page for a missing page (createPage), null: no creation
+     * @return string|null content, null on error (a message is shown)
+     */
+    protected function loadPage($page, $template)
+    {
+        if (page_exists($page)) {
+            $content = rawWiki($page);
+            if ($content === '') {
+                msg(sprintf($this->getLang('e_template'), hsc($page)), -1);
+                return null;
+            }
+            return $content;
+        }
+
+        // checked after the ACL of the page, so the existence of hidden pages is not revealed
+        if ($template === null) {
+            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page)), -1);
+            return null;
+        }
+        if ($this->aclcheck($page) < AUTH_CREATE) {
+            msg($this->getLang('e_denied'), -1);
+            return null;
+        }
+        $content = '';
+        if ($this->aclcheck($template) >= AUTH_READ && page_exists($template)) {
+            $content = rawWiki($template);
+        }
+        if ($content === '') {
+            msg(sprintf($this->getLang('e_notemplate'), hsc($template)), -1);
+            return null;
+        }
+        return $content;
     }
 
     /**
