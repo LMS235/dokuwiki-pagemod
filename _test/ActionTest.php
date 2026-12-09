@@ -190,9 +190,6 @@ class ActionTest extends DokuWikiTest
     {
         global $conf, $AUTH_ACL;
 
-        if (!class_exists(\dokuwiki\Logger::class)) {
-            $this->markTestSkipped('Logger exists since DokuWiki 2022-07-31');
-        }
         $logfile = \dokuwiki\Logger::getInstance(\dokuwiki\Logger::LOG_DEPRECATED)->getLogfile();
         $logged = function () use ($logfile) {
             return is_file($logfile) ? substr_count(file_get_contents($logfile), 'pagemod: page "target"') : 0;

@@ -414,14 +414,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
         global $ID;
 
         if ($page === '_self') return $ID;
-
-        if (class_exists(PageResolver::class)) {
-            return (new PageResolver($ID))->resolveId($page);
-        }
-
-        // DokuWiki before 2022-07-31 "Igor"
-        resolve_pageid(getNS($ID), $page, $exists);
-        return $page;
+        return (new PageResolver($ID))->resolveId($page);
     }
 
     /**
@@ -433,13 +426,7 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
      */
     protected function resolveMedia($id, $page)
     {
-        if (class_exists(MediaResolver::class)) {
-            return (new MediaResolver($page))->resolveId($id);
-        }
-
-        // DokuWiki before 2022-07-31 "Igor"
-        resolve_mediaid(getNS($page), $id, $exists);
-        return $id;
+        return (new MediaResolver($page))->resolveId($id);
     }
 
     /**
@@ -477,10 +464,6 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
             $page,
             $ID
         );
-        if (class_exists(Logger::class)) {
-            Logger::getInstance(Logger::LOG_DEPRECATED)->log($message);
-        } else {
-            dbglog($message); // DokuWiki before 2022-07-31 "Igor"
-        }
+        Logger::getInstance(Logger::LOG_DEPRECATED)->log($message);
     }
 }
