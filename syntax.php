@@ -3,7 +3,8 @@
 /**
  * DokuWiki Plugin pagemod (Syntax Component)
  *
- * Hides the <pagemod section>...</pagemod> templates from the page view.
+ * Hides the <pagemod section>...</pagemod> templates and the markers of
+ * output_replace (<pagemodout section>, </pagemodout>) from the page view.
  *
  * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
  * @author  Darren Hemphill <darren@baseline-remove-this-it.co.za>
@@ -25,14 +26,20 @@ class syntax_plugin_pagemod extends SyntaxPlugin
         return 321;
     }
 
-    /** @inheritdoc */
+    /**
+     * Matches the templates and the hidden markers around the output of output_replace
+     *
+     * @inheritdoc
+     */
     public function connectTo($mode)
     {
-        $this->Lexer->addSpecialPattern('<pagemod \w+(?: .+?)?>.*?</pagemod>', $mode, 'plugin_pagemod');
+        $this->Lexer->addSpecialPattern('<pagemod [\w-]+(?: .+?)?>.*?</pagemod>', $mode, 'plugin_pagemod');
+        $this->Lexer->addSpecialPattern('<pagemodout [\w-]+>', $mode, 'plugin_pagemod');
+        $this->Lexer->addSpecialPattern('</pagemodout>', $mode, 'plugin_pagemod');
     }
 
     /**
-     * The template is not shown, nothing to prepare
+     * Templates and markers are not shown, nothing to prepare
      *
      * @inheritdoc
      */
@@ -42,7 +49,7 @@ class syntax_plugin_pagemod extends SyntaxPlugin
     }
 
     /**
-     * The template is not shown
+     * Templates and markers are not shown
      *
      * @inheritdoc
      */
