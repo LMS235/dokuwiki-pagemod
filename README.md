@@ -3,11 +3,12 @@
 Additional action for the [Bureaucracy plugin](https://www.dokuwiki.org/plugin:bureaucracy):
 the input of a form is added to an existing page, before or after a template block in that page.
 
-Originally written by Baseline IT (https://github.com/BaselineIT/dokuwiki-pagemod),
-maintained in this fork since 2026-12.
+Originally written by Baseline IT (https://github.com/BaselineIT/dokuwiki-pagemod).
 
-All documentation for this plugin can be found at
-https://www.dokuwiki.org/plugin:pagemod
+**This is an unofficial fork** with bug fixes, security fixes and new features. It is not the
+version listed on dokuwiki.org, it is provided as is - use it if you like. The documentation at
+https://www.dokuwiki.org/plugin:pagemod describes the original plugin, this README describes the
+fork.
 
 ## Requirements
 
@@ -146,12 +147,19 @@ Changed on purpose, because it was broken before:
 
 ## Installation
 
-If you install this plugin manually, make sure it is installed in
-`lib/plugins/pagemod/` - if the folder is called different it
-will not work! Please refer to https://www.dokuwiki.org/plugins for additional info
-on how to install plugins in DokuWiki.
+The extension manager installs and updates the original plugin from dokuwiki.org, not this fork.
+Install the fork manually, it replaces an installed original (same folder `lib/plugins/pagemod/`):
 
-## Changes in 2026-12-09
+- Extension manager, tab *Manual Install*, URL
+  `https://github.com/LMS235/dokuwiki-pagemod/archive/refs/heads/master.zip`, or
+- download the ZIP and upload it there, or unpack it into `lib/plugins/pagemod/` - if the folder
+  is called different it will not work!
+
+Updates of the fork are installed the same way. Existing forms and pages keep working, see
+[Compatibility](#compatibility). Please refer to https://www.dokuwiki.org/plugins for additional
+info on how to install plugins in DokuWiki.
+
+## Changes in this fork (2026-12-11)
 
 Fixes and features from the issues and pull requests of the original repository:
 

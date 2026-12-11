@@ -1,7 +1,7 @@
 base    pagemod
-author  Florian Lamml (originally Baseline IT)
+author  Baseline IT (fork by Florian Lamml)
 email   info@florian-lamml.de
-date    2026-12-09
+date    2026-12-11
 name    Inline Page Modifier
 desc    Additional action for the bureaucracy plugin to add form input to existing pages
-url     https://www.dokuwiki.org/plugin:pagemod
+url     https://github.com/LMS235/dokuwiki-pagemod
