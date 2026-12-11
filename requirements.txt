@@ -1,0 +1,2 @@
+# plugins needed by the tests, installed by the DokuWiki GitHub action
+https://github.com/splitbrain/dokuwiki-plugin-bureaucracy.git lib/plugins/bureaucracy

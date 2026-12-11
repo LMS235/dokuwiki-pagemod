@@ -1,62 +1,61 @@
 <?php
 
-// must be run within Dokuwiki
-if(!defined('DOKU_INC')) die();
-
 /**
- * Class syntax_plugin_pagemod
+ * DokuWiki Plugin pagemod (Syntax Component)
+ *
+ * Hides the <pagemod section>...</pagemod> templates and the markers of
+ * output_overwrite (<pagemodout section>, </pagemodout>) from the page view.
+ *
+ * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
+ * @author  Darren Hemphill <darren@baseline-remove-this-it.co.za>
  */
-class syntax_plugin_pagemod extends DokuWiki_Syntax_Plugin {
 
-    /**
-     * Syntax Type
-     *
-     * @return string
-     */
-    public function getType() {
+use dokuwiki\Extension\SyntaxPlugin;
+use dokuwiki\Parsing\Handler;
+
+class syntax_plugin_pagemod extends SyntaxPlugin
+{
+    /** @inheritdoc */
+    public function getType()
+    {
         return 'substition';
     }
 
-    /**
-     * Sort for applying this mode
-     *
-     * @return int
-     */
-    public function getSort() {
+    /** @inheritdoc */
+    public function getSort()
+    {
         return 321;
     }
 
     /**
-     * @param string $mode
-     */
-    public function connectTo($mode) {
-        $this->Lexer->addSpecialPattern("<pagemod \w+(?: .+?)?>.*?</pagemod>", $mode, 'plugin_pagemod');
-    }
-
-    // We just want to hide this from view
-
-    /**
-     * Handler to prepare matched data for the rendering process
+     * Matches the templates and the hidden markers around the output of output_overwrite
      *
-     * @param   string       $match   The text matched by the patterns
-     * @param   int          $state   The lexer state for the match
-     * @param   int          $pos     The character position of the matched text
-     * @param   Doku_Handler $handler The Doku_Handler object
-     * @return  array Return an array with all data you want to use in render
+     * @inheritdoc
      */
-    public function handle($match, $state, $pos, Doku_Handler $handler) {
-        return '';
+    public function connectTo($mode)
+    {
+        $this->Lexer->addSpecialPattern('<pagemod [\w-]+(?: .+?)?>.*?</pagemod>', $mode, 'plugin_pagemod');
+        $this->Lexer->addSpecialPattern('<pagemodout [\w-]+>', $mode, 'plugin_pagemod');
+        $this->Lexer->addSpecialPattern('</pagemodout>', $mode, 'plugin_pagemod');
     }
 
     /**
-     * Handles the actual output creation.
+     * Templates and markers are not shown, nothing to prepare
      *
-     * @param   $mode   string        output format being rendered
-     * @param   $renderer Doku_Renderer the current renderer object
-     * @param   $data     array         data created by handler()
-     * @return  boolean                 rendered correctly?
+     * @inheritdoc
      */
-    public function render($mode, Doku_Renderer $renderer, $data) {
+    public function handle($match, $state, $pos, Handler $handler)
+    {
+        return [];
+    }
+
+    /**
+     * Templates and markers are not shown
+     *
+     * @inheritdoc
+     */
+    public function render($format, Doku_Renderer $renderer, $data)
+    {
         return true;
     }
 }

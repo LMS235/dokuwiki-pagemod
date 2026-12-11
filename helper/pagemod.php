@@ -1,14 +1,30 @@
 <?php
+
 /**
  * Simple page modifying action for the bureaucracy plugin
  *
- * @author Darren Hemphill <darren@baseline-remove-this-it.co.za>
+ * Form syntax: action pagemod <page> <section> [noredirect] [createPage <template>]
+ *
+ * Inserts the content of every <pagemod section>...</pagemod> block of the
+ * target page before the block, after it ("output_after") or replaces the
+ * previous output ("output_overwrite"), with the bureaucracy and @@meta.*@@
+ * placeholders replaced.
+ *
+ * @license GPL 2 (http://www.gnu.org/licenses/gpl.html)
+ * @author  Darren Hemphill <darren@baseline-remove-this-it.co.za>
  */
-class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
 
-    var $patterns;
-    var $values;
-    protected $template_section_id;
+use dokuwiki\File\MediaResolver;
+use dokuwiki\File\PageResolver;
+use dokuwiki\Logger;
+
+class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action
+{
+    /** @var string characters allowed in section ids (regex character class content) */
+    public const SECTION_CHARS = '\w-';
+
+    /** @var string section id of the form (lower case) */
+    protected $template_section_id = '';
 
     /**
      * Handle the user input [required]
@@ -20,7 +36,8 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
      * @param array                             $argv   additional arguments passed to the action
      * @return bool|string false on error, $thanks on success
      */
-    public function run($fields, $thanks, $argv) {
+    public function run($fields, $thanks, $argv)
+    {
         global $ID;
 
         // prepare replacements
@@ -30,150 +47,423 @@ class helper_plugin_pagemod_pagemod extends helper_plugin_bureaucracy_action {
         $this->prepareNoincludeReplacement();
         $this->prepareFieldReplacements($fields);
 
-        //handle arguments
-        $page_to_modify = array_shift($argv);
-        if($page_to_modify === '_self') {
-            # shortcut to modify the same page as the submitter
-            $page_to_modify = $ID;
-        } else {
-            //resolve against page which contains the form
-            resolve_pageid(getNS($ID), $page_to_modify, $ignored);
-        }
-
-        $template_section_id = cleanID(array_shift($argv));
-
-        if(!page_exists($page_to_modify)) {
-            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page_to_modify)), -1);
+        // handle arguments, both may contain placeholders like @@Label@@
+        // (the section id is cleaned like in all former versions, e.g. "My Section" => "my_section")
+        $rawPage = trim((string)array_shift($argv));
+        $rawSection = (string)array_shift($argv);
+        $page = trim($this->replaceArgument($rawPage));
+        $section = strtolower(cleanID($this->replaceArgument($rawSection)));
+        $legacySection = strtolower(cleanID($rawSection));
+        $options = $this->parseOptions($argv);
+        if ($page === '' || $options === null) {
+            msg($this->getLang('e_arguments'), -1);
             return false;
+        }
+        $page = $this->resolvePage($page);
+
+        // former versions did not replace placeholders in the page argument but cleaned them
+        // ("cst_@@Customer@@" => "cst_customer"): forms relying on that keep working
+        if ($options['template'] === null && $rawPage !== '' && !page_exists($page)) {
+            $legacyPage = $this->resolvePage($rawPage);
+            if ($legacyPage !== $page && page_exists($legacyPage)) $page = $legacyPage;
         }
 
         // check auth
         //
-        // This is an important point.  In order to be able to modify a page via this method ALL you need is READ access to the page
-        // This is good for admins to be able to only allow people to modify a page via a certain method.  If you want to protect the page
-        // from people to WRITE via this method, deny access to the form page.
-        $auth = $this->aclcheck($page_to_modify); // runas
-        if($auth < AUTH_READ) {
+        // Up to now READ access to the page is enough to modify it via this method (setting
+        // "required_permission" = auto or read). This allows admins to let people modify a page only
+        // via a certain form. With "auto" this changes to EDIT access in a future release (announced).
+        $auth = $this->aclcheck($page);
+        if ($auth < $this->getRequiredPermission()) {
             msg($this->getLang('e_denied'), -1);
             return false;
         }
+        $this->announceEditPermission($auth, $page);
 
-        // fetch template
-        $template = rawWiki($page_to_modify);
-        if(empty($template)) {
-            msg(sprintf($this->getLang('e_template'), $page_to_modify), -1);
-            return false;
+        // read (or create), modify and save the page in one step, concurrent submissions must not get lost
+        // (io_saveFile() locks the page file itself, so a different lock name is needed)
+        $lock = wikiFN($page) . '.pagemod';
+        io_lock($lock);
+        try {
+            $template = $this->loadPage($page, $options['template']);
+            if ($template === null) return false;
+            // same for the section argument ("sec_@@Label@@" => "sec_label")
+            if (!$this->hasSection($template, $section) && $this->hasSection($template, $legacySection)) {
+                $section = $legacySection;
+            }
+            if ($this->hasSection($template, $section)) {
+                // uploaded files are stored only when the page will be modified
+                $this->processUploads($fields, $page);
+
+                // do the replacements
+                $modified = $this->updatePage($template, $section);
+                if ($modified === null) {
+                    msg(sprintf($this->getLang('e_failedtoparse'), hsc($page)), -1);
+                    return false;
+                }
+
+                saveWikiText($page, $modified, sprintf($this->getLang('summary'), $ID));
+            } else {
+                // former versions saved the page unchanged without a message and the form succeeded,
+                // so forms with further actions keep working - only a notice is added
+                msg(sprintf($this->getLang('e_nosection'), hsc($section), hsc($page)), 2);
+            }
+        } finally {
+            io_unlock($lock);
         }
 
-        // do the replacements
-        $template = $this->updatePage($template, $template_section_id);
-        if(!$template) {
-            msg(sprintf($this->getLang('e_failedtoparse'), $page_to_modify), -1);
-            return false;
-        }
-        // save page
-        saveWikiText($page_to_modify, $template, sprintf($this->getLang('summary'), $ID));
+        // stay on the form page and show the thanks message of the form
+        if ($options['noredirect']) return $thanks;
 
-        //thanks message with redirect
-        $link = wl($page_to_modify);
+        // thanks message with redirect
+        $url = json_encode(
+            wl($page, '', false, '&'),
+            JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES
+        );
         return sprintf(
             $this->getLang('pleasewait'),
-            "<script type='text/javascript' charset='utf-8'>location.replace('$link')</script>", // javascript redirect
-            html_wikilink($page_to_modify) //fallback url
+            '<script>location.replace(' . $url . ');</script>', // javascript redirect
+            html_wikilink($page) // fallback link
         );
     }
 
     /**
-     * (callback) Returns replacement for meta variabels (value generated at execution time)
+     * Parse the optional arguments after page and section
      *
-     * @param $arguments
-     * @return bool|string
+     * @param array $argv remaining action arguments
+     * @return array|null ['noredirect' => bool, 'template' => string|null], null on invalid arguments
      */
-    public function getMetaValue($arguments) {
+    protected function parseOptions($argv)
+    {
+        $options = ['noredirect' => false, 'template' => null];
+        while ($argv) {
+            $option = strtolower(trim((string)array_shift($argv)));
+            if ($option === 'noredirect') {
+                $options['noredirect'] = true;
+            } elseif ($option === 'createpage') {
+                // the template page may contain placeholders as well
+                $template = trim($this->replaceArgument((string)array_shift($argv)));
+                if ($template === '') return null;
+                $options['template'] = $this->resolvePage($template);
+            }
+            // other arguments were always ignored, existing forms keep working
+        }
+        return $options;
+    }
+
+    /**
+     * Get the content of the page to modify, or of the template if the page has to be created
+     *
+     * Must be called while holding the lock of the page.
+     *
+     * @param string      $page     page to modify
+     * @param string|null $template template page for a missing page (createPage), null: no creation
+     * @return string|null content, null on error (a message is shown)
+     */
+    protected function loadPage($page, $template)
+    {
+        if (page_exists($page)) {
+            $content = rawWiki($page);
+            if ($content === '') {
+                msg(sprintf($this->getLang('e_template'), hsc($page)), -1);
+                return null;
+            }
+            return $content;
+        }
+
+        // checked after the ACL of the page, so the existence of hidden pages is not revealed
+        if ($template === null) {
+            msg(sprintf($this->getLang('e_pagenotexists'), html_wikilink($page)), -1);
+            return null;
+        }
+        if ($this->aclcheck($page) < AUTH_CREATE) {
+            msg($this->getLang('e_denied'), -1);
+            return null;
+        }
+        $content = '';
+        if ($this->aclcheck($template) >= AUTH_READ && page_exists($template)) {
+            $content = rawWiki($template);
+        }
+        if ($content === '') {
+            msg(sprintf($this->getLang('e_notemplate'), hsc($template)), -1);
+            return null;
+        }
+        return $content;
+    }
+
+    /**
+     * (callback) Returns replacement for meta variables (value generated at execution time)
+     *
+     * @param string[] $arguments regex match of @@meta.<label>@@
+     * @return string
+     */
+    public function getMetaValue($arguments)
+    {
         global $INFO;
-        # this function gets a meta value
 
         $label = $arguments[1];
-                              //print_r($INFO);
-        if($label == 'date') {
-            return date("d/m/Y");
-
-        } elseif($label == 'datetime') {
-            return date("c");
-
-        } elseif(preg_match('/^date\.format\.(.*)$/', $label, $matches)) {
+        if ($label === 'date') {
+            return date('d/m/Y');
+        }
+        if ($label === 'datetime') {
+            return date('c');
+        }
+        if (preg_match('/^date\.format\.(.*)$/', $label, $matches)) {
             return date($matches[1]);
-
-        } elseif($label == 'user' || $label == 'user.id') {
-            return $INFO['client'];
-
-        } elseif(preg_match('/^user\.(mail|name)$/', $label, $matches)) {
-            return $INFO['userinfo'][$matches[1]];
-
-        } elseif($label == 'page' || $label == 'page.id') {
-            return $INFO['id'];
-
-        } elseif($label == 'page.namespace') {
-            return $INFO['namespace'];
-
-        } elseif($label == 'page.name') {
-            return noNs($INFO['id']);
+        }
+        if ($label === 'user' || $label === 'user.id') {
+            return (string)($INFO['client'] ?? '');
+        }
+        if (preg_match('/^user\.(mail|name)$/', $label, $matches)) {
+            return (string)($INFO['userinfo'][$matches[1]] ?? '');
+        }
+        if ($label === 'page' || $label === 'page.id') {
+            return (string)($INFO['id'] ?? '');
+        }
+        if ($label === 'page.namespace') {
+            return (string)($INFO['namespace'] ?? '');
+        }
+        if ($label === 'page.name') {
+            return noNS((string)($INFO['id'] ?? ''));
         }
         return '';
     }
 
     /**
-     * Update the page with new content
+     * (callback) Build the replacement of a <pagemod> block and its previous output
      *
-     * @param string $template
-     * @param string $template_section_id
+     * @param string[] $matches full match, section id, parameters, content, previous output_overwrite output
      * @return string
      */
-    protected function updatePage($template, $template_section_id) {
-        $this->template_section_id = $template_section_id;
-        return preg_replace_callback('/<pagemod (\w+)(?: (.+?))?>(.*?)<\/pagemod>/s', array($this, 'parsePagemod'), $template);
+    public function parsePagemod($matches)
+    {
+        [$fullText, $id, $params, $contents, $previous] = $matches + ['', '', '', '', ''];
+        $block = substr($fullText, 0, strlen($fullText) - strlen($previous));
+
+        // only blocks of the submitted form are changed (allows several forms to update a page)
+        if (strtolower($id) !== $this->template_section_id) {
+            return $fullText;
+        }
+
+        $params = array_map(trim(...), explode(',', $params));
+
+        // replace meta variables, then bureaucracy variables (each block keeps its own <noreplace> parts)
+        $output = preg_replace_callback('/@@meta\.(.*?)@@/', $this->getMetaValue(...), $contents);
+        $this->resetNoreplace();
+        $output = $this->replace($output);
+
+        // user input must not create, open or close <pagemod> blocks or output markers
+        $output = preg_replace('/<(\/?pagemod)/i', '%%<%%$1', $output);
+
+        // "output_overwrite" and not "output_replace": former versions treated unknown
+        // parameters like output_replace as default mode, such pages keep working unchanged
+        if (in_array('output_overwrite', $params, true)) {
+            // the previous output is replaced, the hidden markers find it again next time
+            return $block . '<pagemodout ' . $id . '>' . $output . '</pagemodout>';
+        }
+        if (in_array('output_after', $params, true)) {
+            return $block . $output . $previous;
+        }
+        return $output . $fullText;
     }
 
     /**
-     * (callback) Build replacement that is inserted before of after <pagemod> section
+     * Update the page with new content
      *
-     * @param $matches
+     * @param string $template page content
+     * @param string $section  section id of the form
+     * @return string|null modified content, null on error
+     */
+    protected function updatePage($template, $section)
+    {
+        $this->template_section_id = strtolower($section);
+        return preg_replace_callback($this->getBlockPattern(), $this->parsePagemod(...), $template);
+    }
+
+    /**
+     * Check if the page has a <pagemod> block for the section
+     *
+     * @param string $template page content
+     * @param string $section  section id of the form
+     * @return bool
+     */
+    protected function hasSection($template, $section)
+    {
+        if (!preg_match_all($this->getBlockPattern(), $template, $matches)) return false;
+        return in_array(strtolower($section), array_map(strtolower(...), $matches[1]), true);
+    }
+
+    /**
+     * Regex of a <pagemod> block, optionally followed by the output of output_overwrite
+     *
      * @return string
      */
-    public function parsePagemod($matches) {
-        // Get all the parameters
-        $full_text     = $matches[0];
-        $id            = $matches[1];
-        $params_string = $matches[2];
-        $contents      = $matches[3];
+    protected function getBlockPattern()
+    {
+        $chars = self::SECTION_CHARS;
+        return '/<pagemod ([' . $chars . ']+)(?: (.+?))?>(.*?)<\/pagemod>'
+            . '(<pagemodout \1>.*?<\/pagemodout>)?/s';
+    }
 
-        // First parse the parameters
-        $output_before = true;
-        if($params_string) {
-            $params = array_map('trim', explode(",", $params_string));
-            foreach($params as $param) {
-                if($param === 'output_after') {
-                    $output_before = false;
-                }
+    /**
+     * Store uploaded files of "file" fields and use their media ids as field values
+     *
+     * The files are stored in the namespace given in the field (default: the
+     * namespace of the modified page). An existing file is not overwritten,
+     * the new file gets a timestamp in its name instead.
+     *
+     * Former versions did not store uploads at all and used the file name as
+     * value. A file in the namespace of the page keeps this value (which now
+     * links to the stored file), other files get their absolute media id.
+     * If a file can not be stored (e.g. no upload permission), a notice is
+     * shown and the field keeps the file name, so existing forms keep working.
+     *
+     * @param helper_plugin_bureaucracy_field[] $fields
+     * @param string $page page to modify, relative namespaces are resolved against it
+     * @return void
+     */
+    protected function processUploads($fields, $page)
+    {
+        foreach ($fields as $field) {
+            if (!method_exists($field, 'getFieldType') || $field->getFieldType() !== 'file') continue;
+
+            $label = $field->getParam('label');
+            $file = $field->getParam('file');
+            if (!is_array($file) || empty($file['size'])) {
+                $this->values[$label] = '';
+                continue;
             }
-        }
 
-        // We only parse if this template is being matched (Allow multiple forms to update multiple sections of a page)
-        if($id === $this->template_section_id) {
-            //replace meta variables
-            $output = preg_replace_callback('/@@meta\.(.*?)@@/', array($this, 'getMetaValue'), $contents);
-            //replace bureacracy variables
-            $output = $this->replace($output);
-
-            if($output_before) {
-                return $output . $full_text;
-            } else {
-                return $full_text . $output;
+            $id = $this->resolveMedia($field->getParam('namespace') . ':' . $file['name'], $page);
+            if (media_exists($id)) {
+                $id = preg_replace('/(\.[^.:]+)?$/', '_' . date('YmdHis') . '$1', $id, 1);
             }
-        } else {
-            return $full_text;
+
+            $res = media_save(
+                ['name' => $file['tmp_name']],
+                $id,
+                false,
+                $this->aclcheck($id),
+                defined('DOKU_UNITTEST') ? 'copy' : 'copy_uploaded_file' // no is_uploaded_file() check in tests
+            );
+            if (is_array($res)) {
+                msg(hsc($label) . ': ' . $res[0], 2);
+                continue;
+            }
+            $this->values[$label] = getNS($res) === getNS($page) ? noNS($res) : $res;
         }
     }
 
+    /**
+     * Returns the ACL access level of the user, or of the (virtual) 'runas' user of the bureaucracy plugin
+     *
+     * The inherited method reads "runas" from the configuration of this plugin,
+     * but it is an option of the bureaucracy plugin, so former versions always
+     * checked the user. To keep existing forms working, the higher level of
+     * the user and the runas user counts.
+     *
+     * @param string $id page or media id
+     * @return int
+     */
+    protected function aclcheck($id)
+    {
+        $auth = auth_quickaclcheck($id);
+        $bureaucracy = plugin_load('syntax', 'bureaucracy');
+        $runas = $bureaucracy ? trim((string)$bureaucracy->getConf('runas')) : '';
+        if ($runas !== '') {
+            return max($auth, auth_aclcheck($id, $runas, []));
+        }
+        return $auth;
+    }
+
+    /**
+     * Replace bureaucracy placeholders in an action argument
+     *
+     * @param string $argument
+     * @return string
+     */
+    protected function replaceArgument($argument)
+    {
+        // only arguments with placeholders, so "%" in existing arguments is not taken as date format
+        if (!str_contains($argument, '@')) return $argument;
+
+        $this->resetNoreplace();
+        $argument = $this->replace($argument);
+        $this->resetNoreplace();
+        return $argument;
+    }
+
+    /**
+     * Let the next replace() call save the <noreplace> parts of its own input
+     *
+     * @return void
+     */
+    protected function resetNoreplace()
+    {
+        if (property_exists($this, 'noreplace')) $this->noreplace = null;
+    }
+
+    /**
+     * Resolve the page to modify against the page which contains the form
+     *
+     * @param string $page page id as given in the form, "_self" for the form page
+     * @return string absolute page id
+     */
+    protected function resolvePage($page)
+    {
+        global $ID;
+
+        if ($page === '_self') return $ID;
+        return (new PageResolver($ID))->resolveId($page);
+    }
+
+    /**
+     * Resolve a media id against the modified page
+     *
+     * @param string $id   media id, may be relative
+     * @param string $page page id
+     * @return string absolute media id
+     */
+    protected function resolveMedia($id, $page)
+    {
+        return (new MediaResolver($page))->resolveId($id);
+    }
+
+    /**
+     * ACL level a user needs on the page to modify it via a form
+     *
+     * "auto" (default) is AUTH_READ for now and becomes AUTH_EDIT in a future release.
+     *
+     * @return int AUTH_READ or AUTH_EDIT
+     */
+    protected function getRequiredPermission()
+    {
+        return $this->getConf('required_permission') === 'edit' ? AUTH_EDIT : AUTH_READ;
+    }
+
+    /**
+     * Log a deprecation notice when a page is modified with read permission only in mode "auto"
+     *
+     * Such a modification will be denied once "auto" requires edit permission. The
+     * notice lets admins find the affected forms before (admin page "Logs", "deprecated").
+     *
+     * @param int    $auth ACL level of the user on the page
+     * @param string $page modified page
+     * @return void
+     */
+    protected function announceEditPermission($auth, $page)
+    {
+        global $ID;
+
+        if ($auth >= AUTH_EDIT || !in_array($this->getConf('required_permission'), ['auto', ''], true)) return;
+
+        $message = sprintf(
+            'pagemod: page "%s" was modified with read permission only via the form on page "%s". '
+            . 'A future release will require edit permission (setting required_permission = auto). '
+            . 'Grant edit permission, or set required_permission = read to keep the current behaviour.',
+            $page,
+            $ID
+        );
+        Logger::getInstance(Logger::LOG_DEPRECATED)->log($message);
+    }
 }
-// vim:ts=4:sw=4:et:enc=utf-8:
